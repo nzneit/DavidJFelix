@@ -1,5 +1,6 @@
 import {expect, test, vi} from 'vitest'
 import {
+  CALLER_TOOL_PERMISSION,
   type CallerTool,
   type CallerToolsContext,
   type ContextEvent,
@@ -169,7 +170,7 @@ test('the model sees only the tools of the caller, as direct tool calls', async 
   expect(callerTool('list_directory')).toMatchObject({
     description: LIST_DIRECTORY.description,
     input: LIST_DIRECTORY.parameters,
-    options: {codemode: false},
+    options: {codemode: false, permission: CALLER_TOOL_PERMISSION},
   })
 })
 

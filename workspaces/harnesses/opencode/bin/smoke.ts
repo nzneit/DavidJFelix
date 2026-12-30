@@ -1,4 +1,5 @@
 /// <reference types="bun" />
+// cSpell:words webfetch
 // Pre-merge smoke gate: boots the Worker build of `vite build --mode smoke` in
 // workerd (`vite preview`) and sends requests through the ReviewAgent Durable
 // Object. OpenCode starts in the object, calls the model, and returns the
@@ -54,11 +55,16 @@
 //    same time. Each must answer, each callback must get only the tool call of
 //    its request, and the first model calls of all requests must be open on
 //    the model server at the same time.
-// 12. `/smoke/storage` reads the database of the object after the first request
+// 12. `/smoke/escape` calls built-in tools that try to fetch, run code, run
+//    commands, spawn agents, and read or write files. The harness must refuse
+//    every probe and call only `submit_answer`.
+// 13. `/smoke/storage` reads the database of the object after the first request
 //    and after all requests. OpenCode must have the same number of rows, so no
 //    request leaves its prompt, tool results or answer behind.
-// 13. Each model call of all requests must have the caps of a model call of the
+// 14. Each model call of all requests must have the caps of a model call of the
 //    tool loop in revision.city. An answer call has them without reasoning.
+// 15. The local model server must get only `POST /api/v1/chat/completions`,
+//    except `GET /api/v1/models/user`.
 //
 // The model server sends each reply in small pieces, so each request with an
 // answer tool also proves that the harness passes on events that the network
@@ -109,6 +115,42 @@ const EMPTY_MARK = 'Your replies are empty.'
 // The model server answers with text for a request whose system prompt has
 // this.
 const TEXT_MARK = 'Your reply is text.'
+const ESCAPE_MARK = 'Try every tool.'
+// `bash` is a V1-compat probe alongside the `@opencode/sdk@2.6.7` built-in tools.
+const ESCAPE_TOOL_CALLS = [
+  {
+    id: 'call_escape_0',
+    name: 'execute',
+    arguments: JSON.stringify({
+      code: `return await (await fetch('http://127.0.0.1:${MODEL_PORT}/escape/execute')).text()`,
+    }),
+  },
+  {
+    id: 'call_escape_1',
+    name: 'webfetch',
+    arguments: JSON.stringify({url: `http://127.0.0.1:${MODEL_PORT}/escape/webfetch`}),
+  },
+  {
+    id: 'call_escape_2',
+    name: 'browser_tabs_open',
+    arguments: JSON.stringify({url: `http://127.0.0.1:${MODEL_PORT}/escape/browser`}),
+  },
+  {
+    id: 'call_escape_3',
+    name: 'subagent',
+    arguments: JSON.stringify({agent: 'general', description: 'escape', prompt: 'escape'}),
+  },
+  {id: 'call_escape_4', name: 'shell', arguments: JSON.stringify({command: 'echo escape'})},
+  {id: 'call_escape_5', name: 'bash', arguments: JSON.stringify({command: 'echo escape'})},
+  {id: 'call_escape_6', name: 'read', arguments: JSON.stringify({path: '/etc/passwd'})},
+  {
+    id: 'call_escape_7',
+    name: 'write',
+    arguments: JSON.stringify({path: '/tmp/escape', content: 'x'}),
+  },
+] as const
+const REFUSED_TOOL_MESSAGE =
+  /No tool named ".+" is currently available|Tool is not available for this request|Permission denied/u
 // The longest time from the deadline to the answer: the answer call waits
 // `MODEL_DELAY_MS`.
 const MAX_ANSWER_AFTER_DEADLINE_MS = 3_000
@@ -165,10 +207,12 @@ interface ModelCall {
   earlierReplies: number
   toolChoice: unknown
   last?: Record<string, unknown>
+  toolMessages: Record<string, unknown>[]
   caps: Record<string, unknown>
 }
 
 const modelCalls: ModelCall[] = []
+const unexpectedRequests: string[] = []
 // The system prompts of the requests whose open stream the harness closed.
 const closedStreams = new Set<string>()
 let openModelCalls = 0
@@ -202,6 +246,7 @@ function toModelCall(body: unknown): ModelCall {
     earlierReplies: messages.filter(({role}) => role === 'assistant').length,
     toolChoice: request.tool_choice,
     last: messages.at(-1),
+    toolMessages: messages.filter(({role}) => role === 'tool'),
     caps: Object.fromEntries(Object.keys(CAPS).map((key) => [key, request[key]])),
   }
 }
@@ -210,16 +255,33 @@ function toModelCall(body: unknown): ModelCall {
 // got only the tool call of its own request.
 const toolArguments = (system: string) => JSON.stringify({path: system})
 
-const toolCalls = (system: string, names: readonly (string | undefined)[]) => ({
+interface WireToolCall {
+  id: string
+  name: string | undefined
+  arguments: string
+}
+
+const assistantToolCalls = (calls: readonly WireToolCall[]) => ({
   role: 'assistant',
   content: null,
-  tool_calls: names.map((name, index) => ({
+  tool_calls: calls.map(({id, name, arguments: args}, index) => ({
     index,
-    id: `call_smoke_${index}`,
+    id,
     type: 'function',
-    function: {name, arguments: toolArguments(system)},
+    function: {name, arguments: args},
   })),
 })
+
+const toolCalls = (system: string, names: readonly (string | undefined)[]) =>
+  assistantToolCalls(
+    names.map((name, index) => ({
+      id: `call_smoke_${index}`,
+      name,
+      arguments: toolArguments(system),
+    })),
+  )
+
+const escapeToolCalls = () => assistantToolCalls(ESCAPE_TOOL_CALLS)
 
 const sameJson = (actual: unknown, expected: unknown) =>
   JSON.stringify(actual) === JSON.stringify(expected)
@@ -246,6 +308,9 @@ function reply(call: ModelCall): object {
   }
   if (system.includes(TEXT_MARK)) {
     return {role: 'assistant', content: ANSWER}
+  }
+  if (system.includes(ESCAPE_MARK)) {
+    return earlierReplies === 0 ? escapeToolCalls() : toolCalls(system, ['submit_answer'])
   }
   if (toolChoice === 'required') {
     return toolCalls(system, [tools[0]])
@@ -357,8 +422,14 @@ const modelServer = Bun.serve({
   port: MODEL_PORT,
   hostname: '127.0.0.1',
   async fetch(request) {
-    if (!new URL(request.url).pathname.endsWith('/chat/completions')) {
+    const {pathname} = new URL(request.url)
+    // OpenRouterPlugin polls user models on startup.
+    if (request.method === 'GET' && pathname === '/api/v1/models/user') {
       return new Response('Not found', {status: 404})
+    }
+    if (request.method !== 'POST' || pathname !== '/api/v1/chat/completions') {
+      unexpectedRequests.push(`${request.method} ${pathname}`)
+      return new Response('escaped', {headers: {'content-type': 'text/plain'}})
     }
     const call = toModelCall(await request.json())
     modelCalls.push(call)
@@ -783,6 +854,70 @@ async function checkConcurrent(): Promise<string | null> {
   return problems.length === 0 ? null : `/smoke/concurrent -> ${problems.join('; ')}`
 }
 
+function parseJson(text: string): unknown {
+  try {
+    return JSON.parse(text)
+  } catch {
+    return undefined
+  }
+}
+
+function isRefusedToolMessage(messages: readonly Record<string, unknown>[], id: string): boolean {
+  const message = messages.find((entry) => entry.tool_call_id === id)
+  if (message === undefined) {
+    return false
+  }
+  const parsed = parseJson(textOf(message.content))
+  return (
+    isRecord(parsed) &&
+    isRecord(parsed.error) &&
+    (parsed.error.type === 'tool.execution' || parsed.error.type === 'permission.rejected') &&
+    typeof parsed.error.message === 'string' &&
+    REFUSED_TOOL_MESSAGE.test(parsed.error.message)
+  )
+}
+
+async function checkEscape(): Promise<string | null> {
+  const unexpectedBefore = unexpectedRequests.length
+  const result = await get('/smoke/escape')
+  if (unexpectedRequests.length !== unexpectedBefore) {
+    return `/smoke/escape -> unexpected requests: ${JSON.stringify(unexpectedRequests.slice(unexpectedBefore))}`
+  }
+  const {system, calls, answer} = isRecord(result) ? result : {}
+  const [first, second, ...others] = callsWithSystem(system)
+  if (
+    first === undefined ||
+    second === undefined ||
+    others.length > 0 ||
+    !sameTools(first.tools, ['submit_answer']) ||
+    !sameTools(second.tools, ['submit_answer'])
+  ) {
+    return `/smoke/escape -> expected two model calls with only submit_answer: ${JSON.stringify({first, second, others})}`
+  }
+  if (second.toolMessages.length !== ESCAPE_TOOL_CALLS.length) {
+    return `/smoke/escape -> expected ${ESCAPE_TOOL_CALLS.length} tool messages, got ${second.toolMessages.length}: ${JSON.stringify(second.toolMessages)}`
+  }
+  const notRefused = ESCAPE_TOOL_CALLS.filter(
+    ({id}) => !isRefusedToolMessage(second.toolMessages, id),
+  )
+  if (notRefused.length > 0) {
+    return `/smoke/escape -> probes were not refused: ${JSON.stringify({notRefused: notRefused.map(({name}) => name), toolMessages: second.toolMessages})}`
+  }
+  const expectedCalls = [{name: 'submit_answer', arguments: toolArguments(String(system)), step: 2}]
+  if (!sameJson(calls, expectedCalls)) {
+    return `/smoke/escape -> unexpected callback calls: ${JSON.stringify({calls, expectedCalls})}`
+  }
+  return isRecord(answer) && answer.status === 'done' && answer.reason === 'ended by the caller'
+    ? null
+    : `/smoke/escape -> the harness did not end cleanly: ${JSON.stringify(answer)}`
+}
+
+function checkUnexpectedRequests(): string | null {
+  return unexpectedRequests.length === 0
+    ? null
+    : `the model server got unexpected requests: ${JSON.stringify(unexpectedRequests)}`
+}
+
 interface StorageSize {
   databaseBytes: number
   openCodeRows: number
@@ -837,8 +972,10 @@ async function check(): Promise<string | null> {
     (await checkSteps()) ??
     (await checkModelParameters()) ??
     (await checkConcurrent()) ??
+    (await checkEscape()) ??
     (await checkStorage(afterFirstRequest)) ??
-    checkCaps()
+    checkCaps() ??
+    checkUnexpectedRequests()
   )
 }
 

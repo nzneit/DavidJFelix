@@ -107,6 +107,8 @@ interface ToolSet {
 
 export const REVIEW_AGENT_ID = 'review'
 
+export const CALLER_TOOL_PERMISSION = 'caller-tool'
+
 export const ENDED_BY_CALLER = 'ended by the caller'
 
 // The answer of the request names the output tokens of the cut in place of this.
@@ -161,9 +163,8 @@ export interface CallerTool {
   name: string
   description: string
   input: JsonSchema
-  // Without this, OpenCode lets the model call the tool only from JavaScript
-  // in its `execute` tool.
-  options: {codemode: false}
+  // `codemode: false` keeps calls off `execute`; `permission` allows caller tools under default-deny.
+  options: {codemode: false; permission: typeof CALLER_TOOL_PERMISSION}
   execute: (input: unknown, context: {sessionID: string}) => Promise<{content: string}>
 }
 
@@ -242,7 +243,7 @@ export function callerToolsPlugin({
     name,
     description,
     input: parameters,
-    options: {codemode: false},
+    options: {codemode: false, permission: CALLER_TOOL_PERMISSION},
     execute: async (input, {sessionID}) => {
       const request = requests.get(sessionID)
       if (request?.runTool === undefined) {

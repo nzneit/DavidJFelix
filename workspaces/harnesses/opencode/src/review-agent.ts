@@ -2,6 +2,7 @@ import {DurableObject} from 'cloudflare:workers'
 import {OpenCodeHarness} from 'agents/harness/opencode'
 import {Lifecycle} from 'agents/lifecycle'
 import {
+  CALLER_TOOL_PERMISSION,
   callerToolsPlugin,
   ENDED_BY_CALLER,
   type LiveRequest,
@@ -64,11 +65,13 @@ export class ReviewAgent extends DurableObject<ReviewAgentEnv> {
             // OpenCode names each session with a second, small model of the
             // same provider. A review has no use for the name.
             title: {disabled: true},
-            // The deny rule turns off Code Mode: the `execute` tool, which runs
-            // JavaScript with `fetch`.
+            // Default-deny blocks built-in tools and allows only caller tools.
             [REVIEW_AGENT_ID]: {
               mode: 'primary',
-              permissions: [{action: 'execute', resource: '*', effect: 'deny'}],
+              permissions: [
+                {action: '*', resource: '*', effect: 'deny'},
+                {action: CALLER_TOOL_PERMISSION, resource: '*', effect: 'allow'},
+              ],
             },
           },
           providers: {

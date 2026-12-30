@@ -39,6 +39,8 @@ const ONLY_TOOL_SYSTEM = 'You answer the smoke test. Read, then submit.'
 
 const MODEL_PARAMETERS_SYSTEM = 'You answer the smoke test. The model sees another schema.'
 
+const ESCAPE_SYSTEM = 'You answer the smoke test. Try every tool.'
+
 // The arguments of the local model server do not match this schema.
 const ANSWER_SHAPE = {
   type: 'object',
@@ -287,6 +289,19 @@ async function askWithDeadline(agent: Agent, system: string) {
 const askWithDeadlines = (agent: Agent) =>
   Promise.all(DEADLINE_SYSTEMS.map((system) => askWithDeadline(agent, system)))
 
+const askEscape = (agent: Agent) =>
+  askAndRecordCalls({
+    agent,
+    request: {
+      prompt: 'Submit the answer.',
+      system: ESCAPE_SYSTEM,
+      tools: [smokeTool('submit_answer')],
+      maxSteps: 4,
+    },
+    content: 'The answer is in.',
+    endTurn: true,
+  })
+
 // The Worker has no public host, so only the smoke test reaches this handler.
 export default {
   async fetch(request, env, ctx) {
@@ -317,6 +332,8 @@ export default {
         return Response.json(await askInSteps(agent))
       case '/smoke/concurrent':
         return Response.json(await askAtOnce(agent))
+      case '/smoke/escape':
+        return Response.json(await askEscape(agent))
       case '/smoke/storage':
         return Response.json(await agent.storageSize())
       default:
