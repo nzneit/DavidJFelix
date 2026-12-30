@@ -1,13 +1,13 @@
 #!/usr/bin/env bun
 // Emits the matrix of web apps affected by a change for the preview, deploy,
-// snapshots, and e2e workflows. For preview, deploy, and snapshots, a change
-// to shared deploy tooling or with no affected app plans every matrix app.
-// For e2e, only shared e2e tooling changes or unknown changed files plan every
-// matrix app.
+// snapshots, and e2e workflows. For preview, deploy, and snapshots, shared
+// deploy tooling changes, unknown changed files, or zero affected apps plan
+// every matrix app. For e2e, the fallback plans every matrix app only on shared
+// e2e tooling changes or unknown changed files.
 //
 // Affectedness comes from `turbo ls --affected`, which walks the workspace
 // dependency graph: touching packages/theme marks every app that depends on
-// it, no path list required. The registry below adds what turbo cannot know --
+// it, with no path list needed. The registry below adds what turbo cannot know --
 // each app's worker name, smoke routes, and deploy CLI.
 //
 // Usage: bun bin/plan-affected-apps.ts <preview|deploy|snapshots|e2e>
@@ -364,7 +364,7 @@ export const SHARED_DEPLOY_TOOLING = [
 
 const sharedDeployToolingGlobs = SHARED_DEPLOY_TOOLING.map((path) => new Bun.Glob(path))
 
-// Repo-root tooling that can change every Playwright e2e run.
+// Repo-root tooling that can change every CI e2e run.
 export const SHARED_E2E_TOOLING: readonly string[] = [
   'bin/install-playwright-deps.ts',
   'bin/plan-affected-apps.ts',
@@ -465,9 +465,8 @@ const whyEveryApp = ({affectedPaths, changedFiles, kind}: WhyEveryAppParams): Ev
   return ''
 }
 
-// Turbo marks no app affected by repo-root tooling (bin/, the composite
-// actions), but a tooling change can change every build. So the preview tests
-// it on every app, and the deploy ships every app built with it.
+// Turbo marks no app affected by repo-root tooling, so PLAN_KIND_POLICY decides which changes
+// plan every matrix app.
 export const planAffectedOrAll = ({
   affectedPaths,
   changedFiles,

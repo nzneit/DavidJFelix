@@ -129,7 +129,7 @@ jobs:
           persist-credentials: false
       - name: mise
         uses: ./.depot/actions/setup-mise
-      - name: plan
+      - name: plan-affected-apps
         id: plan
         env:
           TURBO_SCM_BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
@@ -161,11 +161,11 @@ jobs:
         uses: ./.depot/actions/setup-playwright
         with:
           working-directory: workspaces/web-apps/apps/${{ matrix.app.dir }}
-      - name: e2e
+      - name: turbo run
         env:
           APP_DIR: ${{ matrix.app.dir }}
         run: bun run turbo run test:e2e --filter="./workspaces/web-apps/apps/$APP_DIR"
-      - name: upload playwright report
+      - name: upload-artifact
         if: ${{ failure() }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
