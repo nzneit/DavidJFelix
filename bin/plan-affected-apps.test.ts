@@ -769,11 +769,44 @@ const workflowPaths = async (name: string): Promise<readonly string[]> => {
   )
 }
 
+const workflowTriggerPaths = async (
+  name: string,
+  triggerName: 'push' | 'pull_request',
+): Promise<readonly string[]> => {
+  const file = Bun.file(new URL(`../.depot/workflows/${name}`, import.meta.url))
+  const workflow: unknown = Bun.YAML.parse(await file.text())
+  const trigger = isRecord(workflow) && isRecord(workflow.on) ? workflow.on[triggerName] : undefined
+  return isRecord(trigger) && isStringList(trigger.paths) ? trigger.paths : []
+}
+
 const turboGlobalDependencies = async (): Promise<readonly string[]> => {
   const turbo: unknown = Bun.JSONC.parse(
     await Bun.file(new URL('../turbo.jsonc', import.meta.url)).text(),
   )
   return isRecord(turbo) && isStringList(turbo.globalDependencies) ? turbo.globalDependencies : []
+}
+
+const turboLintRootInputs = async (): Promise<readonly string[]> => {
+  const turbo: unknown = Bun.JSONC.parse(
+    await Bun.file(new URL('../turbo.jsonc', import.meta.url)).text(),
+  )
+  const tasks = isRecord(turbo) && isRecord(turbo.tasks) ? turbo.tasks : undefined
+  const lint = isRecord(tasks) && isRecord(tasks.lint) ? tasks.lint : undefined
+  const inputs = isRecord(lint) && isStringList(lint.inputs) ? lint.inputs : []
+  const prefix = '$TURBO_ROOT$/'
+  return inputs
+    .filter((entry) => entry.startsWith(prefix))
+    .map((entry) => entry.slice(prefix.length))
+}
+
+const nonWebAppWorkspaceGlobs = async (): Promise<readonly string[]> => {
+  const pkg: unknown = await Bun.file(new URL('../package.json', import.meta.url)).json()
+  const workspaces = isRecord(pkg) && isRecord(pkg.workspaces) ? pkg.workspaces : undefined
+  const packages =
+    isRecord(workspaces) && isStringList(workspaces.packages) ? workspaces.packages : []
+  return packages
+    .filter((entry) => !entry.startsWith('workspaces/web-apps/'))
+    .map((entry) => (entry.endsWith('/*') ? `${entry.slice(0, -2)}/**` : `${entry}/**`))
 }
 
 test('shared deploy tooling is every workflow path that turbo does not track', async () => {
@@ -791,6 +824,66 @@ test('shared deploy tooling is every workflow path that turbo does not track', a
   const untracked = new Set(paths.flat().filter((path) => !turboTracked.has(path)))
 
   expect([...untracked].toSorted()).toEqual(SHARED_DEPLOY_TOOLING.toSorted())
+})
+
+const PLAN_KIND_INVOCATION_PATTERN = /bin\/plan-affected-apps\.ts[ \t]+(\S+)/g
+
+test('every matrix workflow invokes plan-affected-apps with a valid kind', async () => {
+  const {readdirSync} = await import('node:fs')
+  const workflowDir = new URL('../.depot/workflows/', import.meta.url)
+  const names = readdirSync(workflowDir)
+    .filter((name) => name.endsWith('.yml'))
+    .toSorted()
+  const workflows = await Promise.all(
+    names.map(async (name) => ({
+      name,
+      text: await Bun.file(new URL(name, workflowDir)).text(),
+    })),
+  )
+  const matrixWorkflows = workflows.filter(
+    ({text}) => text.includes('outputs.apps') && text.includes('bin/plan-affected-apps.ts'),
+  )
+  const matched = matrixWorkflows.map(({name, text}) => {
+    const kinds = [...text.matchAll(PLAN_KIND_INVOCATION_PATTERN)].map((match) => match[1])
+    for (const kind of kinds) {
+      expect(parsePlanKind(kind)).toBeDefined()
+    }
+    expect(kinds).toHaveLength(1)
+    return [name, kinds[0]]
+  })
+
+  expect(Object.fromEntries(matched)).toEqual({
+    'bot-update-snapshots.yml': 'snapshots',
+    'cd-deploy-web-apps.yml': 'deploy',
+    'cd-preview-web-apps.yml': 'preview',
+    'ci-web-apps.yml': 'e2e',
+  })
+})
+
+test('ci-web-apps keeps push and pull_request paths identical and matches shared e2e tooling', async () => {
+  const [pushPaths, pullRequestPaths, globalDependencies, nonWebAppGlobs, lintRootInputs] =
+    await Promise.all([
+      workflowTriggerPaths('ci-web-apps.yml', 'push'),
+      workflowTriggerPaths('ci-web-apps.yml', 'pull_request'),
+      turboGlobalDependencies(),
+      nonWebAppWorkspaceGlobs(),
+      turboLintRootInputs(),
+    ])
+
+  expect(pushPaths).toEqual(pullRequestPaths)
+  expect(pushPaths.length).toBeGreaterThan(0)
+
+  const nonE2ePaths = new Set([
+    'workspaces/web-apps/**',
+    'bun.lock',
+    'turbo.jsonc',
+    ...globalDependencies,
+    ...nonWebAppGlobs,
+    ...lintRootInputs,
+  ])
+  const remaining = pushPaths.filter((path) => !nonE2ePaths.has(path))
+
+  expect(remaining.toSorted()).toEqual([...SHARED_E2E_TOOLING].toSorted())
 })
 
 const ownWorkflows = WEB_APP_TARGETS.flatMap((app) =>
