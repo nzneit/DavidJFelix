@@ -65,7 +65,7 @@ export class ReviewAgent extends DurableObject<ReviewAgentEnv> {
             // OpenCode names each session with a second, small model of the
             // same provider. A review has no use for the name.
             title: {disabled: true},
-            // Default-deny blocks built-in tools and allows only caller tools.
+            // Keep deny first: OpenCode applies the last matching rule.
             [REVIEW_AGENT_ID]: {
               mode: 'primary',
               permissions: [

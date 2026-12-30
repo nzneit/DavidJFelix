@@ -163,7 +163,8 @@ export interface CallerTool {
   name: string
   description: string
   input: JsonSchema
-  // `codemode: false` keeps calls off `execute`; `permission` allows caller tools under default-deny.
+  // Without `codemode: false`, OpenCode exposes the tool only in JavaScript inside `execute`.
+  // `permission` allows it under default-deny in `review-agent.ts`.
   options: {codemode: false; permission: typeof CALLER_TOOL_PERMISSION}
   execute: (input: unknown, context: {sessionID: string}) => Promise<{content: string}>
 }

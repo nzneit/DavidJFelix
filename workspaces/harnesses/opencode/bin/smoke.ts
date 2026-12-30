@@ -55,9 +55,8 @@
 //    same time. Each must answer, each callback must get only the tool call of
 //    its request, and the first model calls of all requests must be open on
 //    the model server at the same time.
-// 12. `/smoke/escape` calls built-in tools that try to fetch, run code, run
-//    commands, spawn agents, and read or write files. The harness must refuse
-//    every probe and call only `submit_answer`.
+// 12. `/smoke/escape` sends a request whose model calls built-in tools and `bash` to try to
+//     escape. The harness must refuse every probe and send only `submit_answer` to the callback.
 // 13. `/smoke/storage` reads the database of the object after the first request
 //    and after all requests. OpenCode must have the same number of rows, so no
 //    request leaves its prompt, tool results or answer behind.
@@ -116,7 +115,7 @@ const EMPTY_MARK = 'Your replies are empty.'
 // this.
 const TEXT_MARK = 'Your reply is text.'
 const ESCAPE_MARK = 'Try every tool.'
-// `bash` is a V1-compat probe alongside the `@opencode/sdk@2.6.7` built-in tools.
+// `bash` tests the `shell` alias for V1 compatibility. The other entries are built-in tools in `@opencode/sdk@2.6.7`.
 const ESCAPE_TOOL_CALLS = [
   {
     id: 'call_escape_0',

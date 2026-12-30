@@ -1,5 +1,5 @@
 #!/usr/bin/env bun
-// Verify that each harness install root stays isolated under workspaces/harnesses/.
+// Check that each harness install root defines its own install policy without symlinks.
 // Each harness stays outside the root workspace, so no root install policy guards it.
 
 import {lstatSync, readdirSync, readFileSync} from 'node:fs'
