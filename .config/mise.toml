@@ -130,6 +130,11 @@ description = "Write the repo compatibility date into every Worker config"
 run = "bun bin/check-runtime-pins.ts --write"
 dir = "{{config_root}}"
 
+[tasks."check:harness-roots"]
+description = "Check that every harness install root uses the isolated linker, release-age floor, trustedDependencies list, and lockfile"
+run = "bun bin/check-harness-roots.ts"
+dir = "{{config_root}}"
+
 # Rust: one Cargo workspace at the repo root holds every crate. mise installs
 # the toolchain that rust-toolchain.toml pins (see [settings] above).
 [tasks."lint:rust"]
@@ -195,7 +200,7 @@ dir = "{{config_root}}/workspaces/harnesses/opencode"
 
 [tasks."check:harnesses"]
 description = "Check every harness (each in its own install root)"
-depends = ["check:harness:*"]
+depends = ["check:harness-roots", "check:harness:*"]
 
 # The checks that CI runs on a pull request, in one command. Not included: the
 # web-app smoke (mise run smoke), the djf.io e2e suite, the battleground build,
@@ -212,6 +217,7 @@ depends = [
   "test:bin",
   "check:agents",
   "check:runtime-pins",
+  "check:harness-roots",
   "spell",
   "format:rust",
   "check:rust-lints",

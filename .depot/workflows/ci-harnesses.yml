@@ -14,6 +14,7 @@ on:
       - '.config/oxlint-outside-turbo.jsonc'
       - 'workspaces/web-apps/packages/oxlint-plugin/src/**'
       - '.oxfmtrc.json'
+      - 'bin/check-harness-roots.ts'
       - '.config/mise.toml'
       - '.config/mise.lock'
       - 'package.json'
@@ -28,6 +29,7 @@ on:
       - '.config/oxlint-outside-turbo.jsonc'
       - 'workspaces/web-apps/packages/oxlint-plugin/src/**'
       - '.oxfmtrc.json'
+      - 'bin/check-harness-roots.ts'
       - '.config/mise.toml'
       - '.config/mise.lock'
       - 'package.json'
@@ -75,3 +77,18 @@ jobs:
       # place of the model provider.
       - name: smoke
         run: bun run smoke
+  check-harness-roots:
+    name: check harness roots (isolated linker, release age, trustedDependencies)
+    runs-on: depot-ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - name: checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: mise
+        uses: ./.depot/actions/setup-mise
+      - name: check:harness-roots
+        run: mise run check:harness-roots
