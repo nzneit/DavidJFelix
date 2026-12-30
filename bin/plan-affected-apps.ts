@@ -1,16 +1,16 @@
 #!/usr/bin/env bun
-// Emits the GitHub Actions matrix of web-apps affected by a change, so the
-// preview, deploy and screenshot refresh workflows fan out over exactly the
-// apps that changed instead of one hand-written workflow per app. When a change
-// touches repo-root tooling or affects no app, it emits every app in the
-// matrix, because that change can change every build.
+// Emits the matrix of web apps affected by a change for the preview, deploy,
+// snapshots, and e2e workflows. For preview, deploy, and snapshots, a change
+// to shared deploy tooling or with no affected app plans every matrix app.
+// For e2e, only shared e2e tooling changes or unknown changed files plan every
+// matrix app.
 //
 // Affectedness comes from `turbo ls --affected`, which walks the workspace
 // dependency graph: touching packages/theme marks every app that depends on
 // it, no path list required. The registry below adds what turbo cannot know --
 // each app's worker name, smoke routes, and deploy CLI.
 //
-// Usage: bun bin/plan-affected-apps.ts <preview|deploy|snapshots>
+// Usage: bun bin/plan-affected-apps.ts <preview|deploy|snapshots|e2e>
 //   TURBO_SCM_BASE / TURBO_SCM_HEAD scope the comparison (set by the caller).
 //   Writes `apps=<json>` to GITHUB_OUTPUT when running under Actions, and
 //   `<dir>=true|false` for each app with its own workflow of that kind.
@@ -24,6 +24,13 @@ import type {SmokeProbe} from './smoke-url'
 export const APPS_DIR = 'workspaces/web-apps/apps'
 
 export type OwnWorkflow = `.depot/workflows/${string}.yml`
+
+export const PLAN_KINDS = ['preview', 'deploy', 'snapshots', 'e2e'] as const
+
+export type PlanKind = (typeof PLAN_KINDS)[number]
+
+export const parsePlanKind = (value: string | undefined): PlanKind | undefined =>
+  PLAN_KINDS.find((kind) => kind === value)
 
 export interface WebAppTarget {
   // Directory under APPS_DIR, and the tail of the package path turbo reports.
@@ -47,6 +54,8 @@ export interface WebAppTarget {
   // 'matrix' -- the screenshot refresh bot (bot-update-snapshots.yml) covers
   // the app; 'none' -- the app has no screenshot baselines.
   readonly snapshots: 'matrix' | 'none'
+  // 'matrix' -- CI runs the app's Playwright suite; 'none' -- no suite.
+  readonly e2e: 'matrix' | 'none'
   // Suffix of this app's per-app Actions variables (SENTRY_DSN_<suffix>,
   // POSTHOG_KEY_<suffix>, SENTRY_PROJECT_<suffix>), which the deploy matrix
   // resolves by name instead of hardcoding one app's vars per workflow.
@@ -104,6 +113,7 @@ export const WEB_APP_TARGETS: readonly WebAppTarget[] = [
     preview: 'none',
     deploy: 'matrix',
     snapshots: 'none',
+    e2e: 'none',
     envSuffix: 'ALCHEMY_STATE_VIEWER',
     devMode: '',
     d1DatabaseId: '',
@@ -119,6 +129,7 @@ export const WEB_APP_TARGETS: readonly WebAppTarget[] = [
     preview: 'matrix',
     deploy: 'matrix',
     snapshots: 'matrix',
+    e2e: 'matrix',
     envSuffix: 'CALENDAR_VISUALIZER',
     devMode: '',
     d1DatabaseId: '',
@@ -134,6 +145,7 @@ export const WEB_APP_TARGETS: readonly WebAppTarget[] = [
     preview: 'matrix',
     deploy: 'matrix',
     snapshots: 'matrix',
+    e2e: 'matrix',
     envSuffix: 'DAVIDJFELIX_COM',
     devMode: '',
     d1DatabaseId: '',
@@ -149,6 +161,7 @@ export const WEB_APP_TARGETS: readonly WebAppTarget[] = [
     preview: 'matrix',
     deploy: 'matrix',
     snapshots: 'matrix',
+    e2e: 'matrix',
     envSuffix: 'DJF_IO',
     devMode: '',
     d1DatabaseId: '',
@@ -164,6 +177,7 @@ export const WEB_APP_TARGETS: readonly WebAppTarget[] = [
     preview: '.depot/workflows/cd-preview-f311x.yml',
     deploy: '.depot/workflows/cd-deploy-f311x.yml',
     snapshots: 'matrix',
+    e2e: 'matrix',
     envSuffix: 'F311X',
     devMode: '',
     d1DatabaseId: '',
@@ -179,6 +193,7 @@ export const WEB_APP_TARGETS: readonly WebAppTarget[] = [
     preview: 'matrix',
     deploy: 'matrix',
     snapshots: 'matrix',
+    e2e: 'matrix',
     envSuffix: 'FORZAMONICA_COM',
     devMode: '',
     d1DatabaseId: '',
@@ -194,6 +209,7 @@ export const WEB_APP_TARGETS: readonly WebAppTarget[] = [
     preview: 'matrix',
     deploy: 'matrix',
     snapshots: 'matrix',
+    e2e: 'matrix',
     envSuffix: 'MONICANDAVID_COM',
     devMode: 'dev',
     d1DatabaseId: 'c9a92d20-9a49-4608-ae06-efc48d934cd3',
@@ -209,6 +225,7 @@ export const WEB_APP_TARGETS: readonly WebAppTarget[] = [
     preview: 'matrix',
     deploy: 'matrix',
     snapshots: 'matrix',
+    e2e: 'matrix',
     envSuffix: 'ONVIBES_ORG',
     devMode: '',
     d1DatabaseId: '',
@@ -224,6 +241,7 @@ export const WEB_APP_TARGETS: readonly WebAppTarget[] = [
     preview: 'matrix',
     deploy: 'matrix',
     snapshots: 'matrix',
+    e2e: 'matrix',
     envSuffix: 'PKG_DOG',
     devMode: '',
     d1DatabaseId: '',
@@ -239,6 +257,7 @@ export const WEB_APP_TARGETS: readonly WebAppTarget[] = [
     preview: 'matrix',
     deploy: 'matrix',
     snapshots: 'matrix',
+    e2e: 'matrix',
     envSuffix: 'RAVRUN',
     devMode: '',
     d1DatabaseId: '',
@@ -254,6 +273,7 @@ export const WEB_APP_TARGETS: readonly WebAppTarget[] = [
     preview: 'matrix',
     deploy: 'matrix',
     snapshots: 'matrix',
+    e2e: 'matrix',
     envSuffix: 'REVISION_CITY',
     devMode: 'dev',
     d1DatabaseId: 'e62e3ce1-5045-4b3f-a557-b05a13b0095f',
@@ -280,6 +300,7 @@ export const WEB_APP_TARGETS: readonly WebAppTarget[] = [
     preview: 'matrix',
     deploy: 'matrix',
     snapshots: 'matrix',
+    e2e: 'matrix',
     envSuffix: 'STARTCHI_COM',
     devMode: '',
     d1DatabaseId: '',
@@ -293,7 +314,7 @@ export interface PlanAffectedParams {
   // Package paths turbo reported as affected, e.g.
   // ['workspaces/web-apps/apps/djf.io'].
   readonly affectedPaths: readonly string[]
-  readonly kind: 'preview' | 'deploy' | 'snapshots'
+  readonly kind: PlanKind
   readonly targets?: readonly WebAppTarget[]
 }
 
@@ -302,6 +323,7 @@ export const planAffected = ({
   kind,
   targets = WEB_APP_TARGETS,
 }: PlanAffectedParams): WebAppMatrixEntry[] => {
+  const policy = PLAN_KIND_POLICY[kind]
   const affected = new Set(affectedPaths)
   return targets
     .filter((target) => target[kind] === 'matrix' && affected.has(`${APPS_DIR}/${target.dir}`))
@@ -309,12 +331,11 @@ export const planAffected = ({
       const production = {
         ...target,
         mode: '',
-        productionUrl: kind === 'deploy' ? target.productionUrl : '',
-        probes: kind === 'deploy' ? target.probes : [],
+        productionUrl: policy.includeProductionSmoke ? target.productionUrl : '',
+        probes: policy.includeProductionSmoke ? target.probes : [],
       }
-      // The refresh bot boots a production build on the runner, also for an
-      // app whose preview is its dev mode.
-      if (target.devMode === '' || kind === 'snapshots') {
+      // Snapshots and e2e boot a production build locally instead of the dev worker.
+      if (target.devMode === '' || policy.devModeEntries === 'production') {
         return [production]
       }
       const dev = {
@@ -325,10 +346,8 @@ export const planAffected = ({
         productionUrl: '',
         probes: [],
       }
-      // A preview is a version of the dev worker only -- it must share the dev
-      // GitHub App, never production's. A deploy ships both workers so the dev
-      // worker's stable URL keeps tracking main.
-      return kind === 'preview' ? [dev] : [production, dev]
+      // A preview targets the dev worker only so it never uses production secrets.
+      return policy.devModeEntries === 'dev' ? [dev] : [production, dev]
     })
 }
 
@@ -345,12 +364,69 @@ export const SHARED_DEPLOY_TOOLING = [
 
 const sharedDeployToolingGlobs = SHARED_DEPLOY_TOOLING.map((path) => new Bun.Glob(path))
 
+// Repo-root tooling that can change every Playwright e2e run.
+export const SHARED_E2E_TOOLING: readonly string[] = [
+  'bin/install-playwright-deps.ts',
+  'bin/plan-affected-apps.ts',
+  '.depot/actions/setup-mise/**',
+  '.depot/actions/setup-playwright/**',
+  '.depot/actions/setup-web-apps/**',
+  '.depot/workflows/ci-web-apps.yml',
+]
+
+const sharedE2eToolingGlobs = SHARED_E2E_TOOLING.map((path) => new Bun.Glob(path))
+
 // Why the plan takes every app, or '' when it takes only the affected apps.
 export type EveryAppReason =
   | ''
   | 'shared deploy tooling changed'
+  | 'shared e2e tooling changed'
   | 'no app affected'
   | 'changed files unknown'
+
+interface PlanKindPolicy {
+  readonly toolingGlobs: readonly Bun.Glob[]
+  readonly toolingReason: 'shared deploy tooling changed' | 'shared e2e tooling changed'
+  readonly fallbackWhenNoAppAffected: boolean
+  readonly includeOwnWorkflowTooling: boolean
+  readonly devModeEntries: 'production' | 'dev' | 'both'
+  readonly includeProductionSmoke: boolean
+}
+
+const PLAN_KIND_POLICY: Readonly<Record<PlanKind, PlanKindPolicy>> = {
+  preview: {
+    toolingGlobs: sharedDeployToolingGlobs,
+    toolingReason: 'shared deploy tooling changed',
+    fallbackWhenNoAppAffected: true,
+    includeOwnWorkflowTooling: true,
+    devModeEntries: 'dev',
+    includeProductionSmoke: false,
+  },
+  deploy: {
+    toolingGlobs: sharedDeployToolingGlobs,
+    toolingReason: 'shared deploy tooling changed',
+    fallbackWhenNoAppAffected: true,
+    includeOwnWorkflowTooling: true,
+    devModeEntries: 'both',
+    includeProductionSmoke: true,
+  },
+  snapshots: {
+    toolingGlobs: sharedDeployToolingGlobs,
+    toolingReason: 'shared deploy tooling changed',
+    fallbackWhenNoAppAffected: true,
+    includeOwnWorkflowTooling: false,
+    devModeEntries: 'production',
+    includeProductionSmoke: false,
+  },
+  e2e: {
+    toolingGlobs: sharedE2eToolingGlobs,
+    toolingReason: 'shared e2e tooling changed',
+    fallbackWhenNoAppAffected: false,
+    includeOwnWorkflowTooling: false,
+    devModeEntries: 'production',
+    includeProductionSmoke: false,
+  },
+}
 
 export type PlanAffectedOrAllParams = PlanAffectedParams & {
   // Paths from the repo root; undefined when git cannot list them.
@@ -370,14 +446,17 @@ const ownWorkflows = (target: WebAppTarget): OwnWorkflow[] =>
 
 const appPath = (target: WebAppTarget): string => `${APPS_DIR}/${target.dir}`
 
-const whyEveryApp = ({
-  affectedPaths,
-  changedFiles,
-}: Pick<PlanAffectedOrAllParams, 'affectedPaths' | 'changedFiles'>): EveryAppReason => {
-  if (changedFiles?.some((file) => sharedDeployToolingGlobs.some((glob) => glob.match(file)))) {
-    return 'shared deploy tooling changed'
+type WhyEveryAppParams = Pick<PlanAffectedOrAllParams, 'affectedPaths' | 'changedFiles' | 'kind'>
+
+const whyEveryApp = ({affectedPaths, changedFiles, kind}: WhyEveryAppParams): EveryAppReason => {
+  const policy = PLAN_KIND_POLICY[kind]
+  if (changedFiles?.some((file) => policy.toolingGlobs.some((glob) => glob.match(file)))) {
+    return policy.toolingReason
   }
-  if (!affectedPaths.some((path) => path.startsWith(`${APPS_DIR}/`))) {
+  if (
+    policy.fallbackWhenNoAppAffected &&
+    !affectedPaths.some((path) => path.startsWith(`${APPS_DIR}/`))
+  ) {
     return 'no app affected'
   }
   if (changedFiles === undefined) {
@@ -399,12 +478,15 @@ export const planAffectedOrAll = ({
   readonly ownWorkflowApps: OwnWorkflowApp[]
   readonly everyAppReason: EveryAppReason
 } => {
+  const policy = PLAN_KIND_POLICY[kind]
   // An app's own workflows are deploy tooling for that app alone.
-  const ownToolingPaths = targets
-    .filter((target) => ownWorkflows(target).some((file) => changedFiles?.includes(file)))
-    .map(appPath)
+  const ownToolingPaths = policy.includeOwnWorkflowTooling
+    ? targets
+        .filter((target) => ownWorkflows(target).some((file) => changedFiles?.includes(file)))
+        .map(appPath)
+    : []
   const affected = [...affectedPaths, ...ownToolingPaths]
-  const everyAppReason = whyEveryApp({affectedPaths: affected, changedFiles})
+  const everyAppReason = whyEveryApp({affectedPaths: affected, changedFiles, kind})
   const plannedPaths = everyAppReason === '' ? affected : targets.map(appPath)
   return {
     apps: planAffected({affectedPaths: plannedPaths, kind, targets}),
@@ -433,9 +515,9 @@ export const parseAffectedPaths = (stdout: string): string[] => {
 }
 
 if (import.meta.main) {
-  const kind = process.argv[2]
-  if (kind !== 'preview' && kind !== 'deploy' && kind !== 'snapshots') {
-    console.error('::error::usage: plan-affected-apps.ts <preview|deploy|snapshots>')
+  const kind = parsePlanKind(process.argv[2])
+  if (kind === undefined) {
+    console.error(`::error::usage: plan-affected-apps.ts <${PLAN_KINDS.join('|')}>`)
     process.exit(1)
   }
 
@@ -473,7 +555,9 @@ if (import.meta.main) {
   const why = everyAppReason === '' ? '' : ` (${everyAppReason}, so every app)`
   console.log(`affected ${kind} apps: ${names}${why}`)
   const ownWorkflowOutputs = ownWorkflowApps.map(({dir, isPlanned}) => `${dir}=${isPlanned}`)
-  console.log(`apps with their own ${kind} workflow: ${ownWorkflowOutputs.join(', ')}`)
+  if (ownWorkflowOutputs.length > 0) {
+    console.log(`apps with their own ${kind} workflow: ${ownWorkflowOutputs.join(', ')}`)
+  }
 
   const output = process.env.GITHUB_OUTPUT
   if (output) {

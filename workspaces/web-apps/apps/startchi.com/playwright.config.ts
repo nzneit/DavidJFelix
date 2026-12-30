@@ -7,7 +7,7 @@ import {defineConfig, devices} from '@playwright/test'
 // The local boot serves the built SSR worker in workerd via `vite preview` (the
 // @cloudflare/vite-plugin) -- the same boot bin/smoke-local.ts uses, so the page
 // matches what the preview deploy serves.
-const PORT = Number(process.env.PLAYWRIGHT_PORT ?? 4176)
+const PORT = Number(process.env.PLAYWRIGHT_PORT ?? 4177)
 const PREVIEW_URL = process.env.PREVIEW_URL
 const BASE_URL = PREVIEW_URL ?? `http://127.0.0.1:${PORT}`
 

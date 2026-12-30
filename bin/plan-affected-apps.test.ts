@@ -4,10 +4,12 @@ import {
   type PlanAffectedParams,
   APPS_DIR,
   SHARED_DEPLOY_TOOLING,
+  SHARED_E2E_TOOLING,
   WEB_APP_TARGETS,
   type WebAppTarget,
   isUsableScmBase,
   parseAffectedPaths,
+  parsePlanKind,
   planAffected,
   planAffectedOrAll,
 } from './plan-affected-apps'
@@ -20,6 +22,7 @@ const target = (overrides: Partial<WebAppTarget> = {}): WebAppTarget => ({
   preview: 'matrix',
   deploy: 'matrix',
   snapshots: 'matrix',
+  e2e: 'matrix',
   envSuffix: 'EXAMPLE_COM',
   devMode: '',
   d1DatabaseId: '',
@@ -67,6 +70,32 @@ test('refreshes the screenshots of an app with a dev mode once, from a productio
   expect(
     planAffected({affectedPaths: [`${APPS_DIR}/example.com`], kind: 'snapshots', targets}),
   ).toEqual([{...targets[0], mode: '', productionUrl: '', probes: []}])
+})
+
+test('runs e2e for an app with a dev mode once as its default worker with no smoke fields', () => {
+  const targets = [
+    target({
+      devMode: 'dev',
+      productionUrl: 'https://example.com',
+      probes: [{method: 'POST', path: '/hook', status: 401}],
+    }),
+  ]
+
+  expect(planAffected({affectedPaths: [`${APPS_DIR}/example.com`], kind: 'e2e', targets})).toEqual([
+    {...targets[0], worker: 'example-com', mode: '', productionUrl: '', probes: []},
+  ])
+})
+
+test.each([
+  {label: '"preview"', input: 'preview', expected: 'preview'},
+  {label: '"deploy"', input: 'deploy', expected: 'deploy'},
+  {label: '"snapshots"', input: 'snapshots', expected: 'snapshots'},
+  {label: '"e2e"', input: 'e2e', expected: 'e2e'},
+  {label: 'undefined', input: undefined, expected: undefined},
+  {label: '""', input: '', expected: undefined},
+  {label: '"invalid"', input: 'invalid', expected: undefined},
+])('parsePlanKind returns $expected for $label', ({input, expected}) => {
+  expect(parsePlanKind(input)).toBe(expected)
 })
 
 test('keeps the production D1 database off a dev worker that binds none', () => {
@@ -363,6 +392,215 @@ test.each([
   },
 )
 
+const e2eTargets = [
+  target({dir: 'alchemy-state-viewer', preview: 'none', snapshots: 'none', e2e: 'none'}),
+  target({dir: 'djf.io'}),
+  target({dir: 'f311x', preview: f311xPreview, deploy: f311xDeploy}),
+  target({dir: 'ravrun'}),
+]
+
+test.each([
+  {
+    change: 'a single Playwright-enabled app',
+    kind: 'e2e' as const,
+    changedFiles: [ravrunFile],
+    affectedPaths: [`${APPS_DIR}/ravrun`],
+    dirs: ['ravrun'],
+    everyAppReason: '',
+  },
+  {
+    change: 'f311x',
+    kind: 'e2e' as const,
+    changedFiles: [f311xFile],
+    affectedPaths: [`${APPS_DIR}/f311x`],
+    dirs: ['f311x'],
+    everyAppReason: '',
+  },
+  {
+    change: 'a shared web-app package affecting a subset of apps',
+    kind: 'e2e' as const,
+    changedFiles: ['workspaces/web-apps/packages/theme/src/index.ts'],
+    affectedPaths: [
+      'workspaces/web-apps/packages/theme',
+      `${APPS_DIR}/djf.io`,
+      `${APPS_DIR}/ravrun`,
+    ],
+    dirs: ['djf.io', 'ravrun'],
+    everyAppReason: '',
+  },
+  {
+    change: 'alchemy-state-viewer',
+    kind: 'e2e' as const,
+    changedFiles: [`${APPS_DIR}/alchemy-state-viewer/src/index.ts`],
+    affectedPaths: [`${APPS_DIR}/alchemy-state-viewer`],
+    dirs: [],
+    everyAppReason: '',
+  },
+  {
+    change: 'non-web-app workspaces and a changelog fragment',
+    kind: 'e2e' as const,
+    changedFiles: [
+      'workspaces/services/example/src/index.ts',
+      'workspaces/joy-of-react/example/src/index.ts',
+      'workspaces/advent-of-code/2020/day-01/typescript/index.ts',
+      'docs/changelog/fragments/example.md',
+    ],
+    affectedPaths: [
+      'workspaces/services/example',
+      'workspaces/joy-of-react/example',
+      'workspaces/advent-of-code/2020/day-01/typescript',
+    ],
+    dirs: [],
+    everyAppReason: '',
+  },
+  {
+    change: 'lint config and oxlint plugin with no affected apps',
+    kind: 'e2e' as const,
+    changedFiles: [
+      '.config/oxlint-base.jsonc',
+      'workspaces/web-apps/packages/oxlint-plugin/index.ts',
+    ],
+    affectedPaths: ['workspaces/web-apps/packages/oxlint-plugin'],
+    dirs: [],
+    everyAppReason: '',
+  },
+  {
+    change: 'bin/install-playwright-deps.ts',
+    kind: 'e2e' as const,
+    changedFiles: ['bin/install-playwright-deps.ts'],
+    affectedPaths: [],
+    dirs: ['djf.io', 'f311x', 'ravrun'],
+    everyAppReason: 'shared e2e tooling changed',
+  },
+  {
+    change: '.depot/workflows/ci-web-apps.yml',
+    kind: 'e2e' as const,
+    changedFiles: ['.depot/workflows/ci-web-apps.yml'],
+    affectedPaths: [`${APPS_DIR}/ravrun`],
+    dirs: ['djf.io', 'f311x', 'ravrun'],
+    everyAppReason: 'shared e2e tooling changed',
+  },
+  {
+    change: '.depot/actions/setup-playwright/action.yml',
+    kind: 'e2e' as const,
+    changedFiles: ['.depot/actions/setup-playwright/action.yml'],
+    affectedPaths: [],
+    dirs: ['djf.io', 'f311x', 'ravrun'],
+    everyAppReason: 'shared e2e tooling changed',
+  },
+  {
+    change: 'unknown changed files with no affected apps',
+    kind: 'e2e' as const,
+    changedFiles: undefined,
+    affectedPaths: [],
+    dirs: ['djf.io', 'f311x', 'ravrun'],
+    everyAppReason: 'changed files unknown',
+  },
+  {
+    change: 'unknown changed files with an affected app',
+    kind: 'e2e' as const,
+    changedFiles: undefined,
+    affectedPaths: [`${APPS_DIR}/ravrun`],
+    dirs: ['djf.io', 'f311x', 'ravrun'],
+    everyAppReason: 'changed files unknown',
+  },
+  {
+    change: 'bin/smoke-url.ts alone for e2e',
+    kind: 'e2e' as const,
+    changedFiles: ['bin/smoke-url.ts'],
+    affectedPaths: [],
+    dirs: [],
+    everyAppReason: '',
+  },
+  {
+    change: 'bin/smoke-url.ts with one app for e2e',
+    kind: 'e2e' as const,
+    changedFiles: ['bin/smoke-url.ts', ravrunFile],
+    affectedPaths: [`${APPS_DIR}/ravrun`],
+    dirs: ['ravrun'],
+    everyAppReason: '',
+  },
+  {
+    change: 'cd-preview-web-apps.yml alone for e2e',
+    kind: 'e2e' as const,
+    changedFiles: ['.depot/workflows/cd-preview-web-apps.yml'],
+    affectedPaths: [],
+    dirs: [],
+    everyAppReason: '',
+  },
+  {
+    change: 'cd-preview-web-apps.yml with one app for e2e',
+    kind: 'e2e' as const,
+    changedFiles: ['.depot/workflows/cd-preview-web-apps.yml', ravrunFile],
+    affectedPaths: [`${APPS_DIR}/ravrun`],
+    dirs: ['ravrun'],
+    everyAppReason: '',
+  },
+  {
+    change: 'f311x preview workflow and a non-web-app service for e2e',
+    kind: 'e2e' as const,
+    changedFiles: [f311xPreview, 'workspaces/services/example/src/index.ts'],
+    affectedPaths: [],
+    dirs: [],
+    everyAppReason: '',
+  },
+  {
+    change: 'f311x preview workflow and another app for e2e',
+    kind: 'e2e' as const,
+    changedFiles: [f311xPreview, ravrunFile],
+    affectedPaths: [`${APPS_DIR}/ravrun`],
+    dirs: ['ravrun'],
+    everyAppReason: '',
+  },
+  {
+    change: 'f311x preview workflow and another app for snapshots',
+    kind: 'snapshots' as const,
+    changedFiles: [f311xPreview, ravrunFile],
+    affectedPaths: [`${APPS_DIR}/ravrun`],
+    dirs: ['ravrun'],
+    everyAppReason: '',
+  },
+])(
+  'plans $kind apps for $change without cross-workflow leakage',
+  ({kind, changedFiles, affectedPaths, dirs, everyAppReason}) => {
+    const plan = planAffectedOrAll({affectedPaths, changedFiles, kind, targets: e2eTargets})
+    expect(plan.apps.map((app) => app.dir)).toEqual([...dirs])
+    expect(plan.ownWorkflowApps).toEqual([])
+    expect(plan.everyAppReason).toBe(everyAppReason)
+  },
+)
+
+test('does not fan out deploy when ci-web-apps.yml changes with one app', () => {
+  const plan = planAffectedOrAll({
+    affectedPaths: [`${APPS_DIR}/ravrun`],
+    changedFiles: ['.depot/workflows/ci-web-apps.yml', ravrunFile],
+    kind: 'deploy',
+    targets: e2eTargets,
+  })
+  expect(plan.apps.map((app) => app.dir)).toEqual(['ravrun'])
+  expect(plan.ownWorkflowApps).toEqual([{dir: 'f311x', isPlanned: false}])
+  expect(plan.everyAppReason).toBe('')
+})
+
+test('plans all 11 Playwright-enabled apps once in default mode for shared e2e tooling', () => {
+  const plan = planAffectedOrAll({
+    affectedPaths: [],
+    changedFiles: [SHARED_E2E_TOOLING[0]],
+    kind: 'e2e',
+  })
+  const dirs = plan.apps.map((app) => app.dir)
+  const workers = plan.apps.map((app) => app.worker)
+
+  expect(plan.everyAppReason).toBe('shared e2e tooling changed')
+  expect(plan.ownWorkflowApps).toEqual([])
+  expect(plan.apps).toHaveLength(11)
+  expect(dirs).toContain('f311x')
+  expect(dirs).not.toContain('alchemy-state-viewer')
+  expect(workers.filter((worker) => worker === 'revision-city')).toHaveLength(1)
+  expect(workers.filter((worker) => worker === 'monicandavid-com')).toHaveLength(1)
+  expect(plan.apps.every((app) => app.mode === '')).toBe(true)
+})
+
 test('plans every matrix app when only a shared package is affected', () => {
   // A package that no app depends on reaches no app in turbo's graph, the same
   // as a repo-root tooling change.
@@ -459,6 +697,51 @@ test('the screenshot bot covers exactly the apps with screenshot baselines', asy
     }),
   )
   expect(found).toEqual(WEB_APP_TARGETS.map(({dir, snapshots}) => ({dir, snapshots})))
+})
+
+test('e2e matrix covers the apps with a test:e2e script and Playwright config', async () => {
+  const found = await Promise.all(
+    WEB_APP_TARGETS.map(async (app) => {
+      const pkg: unknown = await Bun.file(
+        new URL(`../${APPS_DIR}/${app.dir}/package.json`, import.meta.url),
+      ).json()
+      const scripts = isRecord(pkg) && isRecord(pkg.scripts) ? pkg.scripts : undefined
+      return {
+        dir: app.dir,
+        hasScript: typeof scripts?.['test:e2e'] === 'string' && scripts['test:e2e'] !== '',
+        hasConfig: await appFileExists(app.dir, 'playwright.config.ts'),
+      }
+    }),
+  )
+  expect(found).toEqual(
+    WEB_APP_TARGETS.map((app) => ({
+      dir: app.dir,
+      hasScript: app.e2e === 'matrix',
+      hasConfig: app.e2e === 'matrix',
+    })),
+  )
+})
+
+const PLAYWRIGHT_PORT_PATTERN =
+  /^const PORT = (?:Number\(process\.env\.PLAYWRIGHT_PORT \?\? (\d+)\)|(\d+))$/m
+
+test('every Playwright-enabled app uses a unique default port', async () => {
+  const e2eApps = WEB_APP_TARGETS.filter((app) => app.e2e === 'matrix')
+  const entries = await Promise.all(
+    e2eApps.map(async (app) => {
+      const text = await Bun.file(
+        new URL(`../${APPS_DIR}/${app.dir}/playwright.config.ts`, import.meta.url),
+      ).text()
+      const match = PLAYWRIGHT_PORT_PATTERN.exec(text)
+      const port = match?.[1] ?? match?.[2]
+      return {dir: app.dir, port: port === undefined ? undefined : Number(port)}
+    }),
+  )
+  const missing = entries.filter(({port}) => port === undefined).map(({dir}) => dir)
+  expect(missing).toEqual([])
+  expect(entries).toHaveLength(11)
+  const ports = entries.map(({port}) => port)
+  expect(new Set(ports).size).toBe(ports.length)
 })
 
 // The parts of an app's worker settings the registry must agree with.
